@@ -7,6 +7,68 @@
   'use strict';
 
   // ==========================================
+  // CONSENT GATE
+  // Mapbox GL JS is held back by the Termly cookie banner (category:
+  // "Performance and Functionality") until the visitor allows it. While it
+  // is missing, show a note + "Cookie settings" button in the map area
+  // instead of failing silently. The button only opens Termly's own
+  // preferences panel; it never grants consent or loads Mapbox itself.
+  // When Termly releases Mapbox (no reload needed) the map starts and the
+  // note is removed.
+  // ==========================================
+
+  if (typeof mapboxgl !== 'undefined') {
+    run();
+    return;
+  }
+
+  showBlockedNotice();
+  var waitTimer = setInterval(function() {
+    if (typeof mapboxgl !== 'undefined') {
+      clearInterval(waitTimer);
+      hideBlockedNotice();
+      run();
+    }
+  }, 500);
+
+  function showBlockedNotice() {
+    var wrapper = document.querySelector('.rtc-map-wrapper');
+    var main = document.querySelector('.rtc-map-main');
+    if (!wrapper || !main) return;
+    wrapper.classList.add('rtc-map-blocked');
+
+    var style = document.createElement('style');
+    style.id = 'rtc-map-blocked-style';
+    style.textContent =
+      '.rtc-map-blocked .rtc-filter-bar,.rtc-map-blocked .rtc-legend,.rtc-map-blocked .rtc-sidebar-search{display:none}' +
+      '.rtc-map-notice{position:absolute;top:0;right:0;bottom:0;left:0;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:0 24px}';
+    document.head.appendChild(style);
+
+    var notice = document.createElement('div');
+    notice.className = 'rtc-map-notice';
+    notice.setAttribute('data-map-fallback', '');
+    notice.innerHTML =
+      '<p class="text-size-medium-2" style="text-align:center">Our map needs performance and functionality cookies turned on.</p>' +
+      '<div class="button-wrapper align-center"><a href="#" class="primary-button brand-tertiary w-button">Cookie settings</a></div>';
+    notice.querySelector('a').addEventListener('click', function(e) {
+      e.preventDefault();
+      if (window.displayPreferenceModal) window.displayPreferenceModal();
+    });
+    main.appendChild(notice);
+  }
+
+  function hideBlockedNotice() {
+    var notice = document.querySelector('.rtc-map-notice');
+    if (notice) notice.remove();
+    var style = document.getElementById('rtc-map-blocked-style');
+    if (style) style.remove();
+    var wrapper = document.querySelector('.rtc-map-wrapper');
+    if (wrapper) wrapper.classList.remove('rtc-map-blocked');
+  }
+
+  function run() {
+
+  // ==========================================
   // CONFIGURATION
   // ==========================================
 
@@ -328,5 +390,7 @@
   setupFilters();
   setupSearch();
   initMap();
+
+  } // end run()
 
 })();
