@@ -191,6 +191,84 @@
   }
 
   /**
+   * Parse the one-line summary the n8n recurring-dates workflow writes for long
+   * Daily / Weekdays / Weekends runs, e.g. "Daily, Nov 27 to Mar 14".
+   * Years are not in the string: the start year is the original Event Date's
+   * year, and the end rolls into the next year when its (month, day) is
+   * earlier than the start's (Nov 27 to Mar 14 ends the following March).
+   *
+   * Returns { label, start, end } ({year,month,day} each) or null when the
+   * string is not a summary line (list-format strings always return null).
+   *
+   * @param {string} src          - the raw recurring-dates string
+   * @param {object} originalDate - parsed Event Date {year,month,day}
+   */
+  function parseSummaryString(src, originalDate) {
+    var m = /^(Daily|Weekdays|Weekends), ([A-Z][a-z]{2}) (\d{1,2}) to ([A-Z][a-z]{2}) (\d{1,2})$/
+      .exec((src || '').trim());
+    if (!m) return null;
+    var sMonth = MONTH_ABBR.indexOf(m[2]);
+    var eMonth = MONTH_ABBR.indexOf(m[4]);
+    if (sMonth === -1 || eMonth === -1) return null;
+    var sDay = parseInt(m[3], 10);
+    var eDay = parseInt(m[5], 10);
+    // The summary's start must be the Event Date shown on the page; if not,
+    // something is off, so do nothing rather than guess.
+    if (originalDate.month !== sMonth || originalDate.day !== sDay) return null;
+    var endYear = originalDate.year;
+    if (eMonth < sMonth || (eMonth === sMonth && eDay < sDay)) endYear++;
+    return {
+      label: m[1],
+      start: { year: originalDate.year, month: sMonth, day: sDay },
+      end:   { year: endYear, month: eMonth, day: eDay }
+    };
+  }
+
+  /** Day of week (0=Sun) of a {year,month,day}, timezone independent. */
+  function dowOf(d) {
+    return new Date(Date.UTC(d.year, d.month, d.day)).getUTCDay();
+  }
+
+  /** True if the {year,month,day} date is included in the summary's label. */
+  function matchesLabel(label, d) {
+    if (label === 'Daily') return true;
+    var dow = dowOf(d);
+    return label === 'Weekdays' ? (dow >= 1 && dow <= 5) : (dow === 0 || dow === 6);
+  }
+
+  /**
+   * Decide what the Event Date should show for a summary-format event.
+   * Before the start: the start date. Within the run: today (or, for
+   * Weekdays/Weekends, the next matching day inside the run). After the end:
+   * the end date and the recurring block is hidden, same as a finished
+   * list-format event.
+   *
+   * Returns { display: {year,month,day}, hideRecurring: boolean }.
+   */
+  function computeSummaryDisplay(summary, today) {
+    if (isOnOrAfterToday(summary.start, today) && !sameDay(summary.start, today)) {
+      // start is strictly after today -> upcoming
+      return { display: summary.start, hideRecurring: false };
+    }
+    if (isOnOrAfterToday(summary.end, today)) {
+      // today is inside [start, end]; find first matching day on/after today
+      var cur = { year: today.year, month: today.month, day: today.day };
+      for (var i = 0; i < 7; i++) {
+        if (!isOnOrAfterToday(summary.end, cur)) break;
+        if (matchesLabel(summary.label, cur)) return { display: cur, hideRecurring: false };
+        var n = new Date(Date.UTC(cur.year, cur.month, cur.day + 1));
+        cur = { year: n.getUTCFullYear(), month: n.getUTCMonth(), day: n.getUTCDate() };
+      }
+      return { display: summary.end, hideRecurring: true };
+    }
+    return { display: summary.end, hideRecurring: true };
+  }
+
+  function sameDay(a, b) {
+    return a.year === b.year && a.month === b.month && a.day === b.day;
+  }
+
+  /**
    * Main entry point. Injectable `nowOverride` (Date) for testing.
    */
   function run(nowOverride) {
@@ -224,6 +302,21 @@
 
       var recurStr = (recurValueEl.textContent || '').trim();
       if (!recurStr) return;
+
+      // ── 3b. Summary format ("Daily, Nov 27 to Mar 14") ──────────────────
+      // Long daily runs are stored as one line, not a list of dates. Handle
+      // them as a date range; list-format strings never match this and fall
+      // through to the original logic below, unchanged.
+      var summary = parseSummaryString(recurStr, originalDate);
+      if (summary) {
+        var sd = computeSummaryDisplay(summary, todayET(nowOverride));
+        dateValueEl.textContent = formatFull(sd.display);
+        if (sd.hideRecurring) {
+          recurLabelWrapper.style.display = 'none';
+          recurValueEl.style.display      = 'none';
+        }
+        return;
+      }
 
       // ── 4. Build the full occurrence list (original date + CMS dates) ───
       var cmsOccurrences = parseRecurringString(recurStr, originalDate.year);
@@ -293,6 +386,8 @@
       isOnOrAfterToday: isOnOrAfterToday,
       parseEventDate: parseEventDate,
       parseRecurringString: parseRecurringString,
+      parseSummaryString: parseSummaryString,
+      computeSummaryDisplay: computeSummaryDisplay,
       formatRecurringString: formatRecurringString,
       formatFull: formatFull,
       run: run
